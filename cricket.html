@@ -1,0 +1,412 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Mini Cricket – Tap to Bat!</title>
+<style>
+  :root {
+    --bg: #0b4f2f;
+    --card: #ffffff;
+    --ink: #0e1726;
+    --muted: #5b7083;
+    --accent: #ffd54a;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; background: linear-gradient(180deg, #0b4f2f 0%, #0a3f26 100%); color: var(--ink); }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 16px; }
+  header { display: flex; align-items: center; justify-content: space-between; color: white; gap: 12px; flex-wrap: wrap; }
+  header h1 { font-size: 22px; margin: 8px 0; display:flex; align-items:center; gap:10px; }
+  header h1 span.ball { display:inline-block; width: 18px; height: 18px; background:#b00020; border-radius:50%; box-shadow: inset 0 0 0 2px #7b0016; }
+  .card { background: var(--card); border-radius: 14px; padding: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.15); }
+  .topbar { display:flex; gap:8px; align-items:center; flex-wrap: wrap; }
+  .topbar .pill { background: #eef3f7; border-radius: 999px; padding: 6px 10px; font-size: 13px; }
+  .controls { display:flex; gap:8px; align-items:center; flex-wrap: wrap; margin-left:auto; }
+  .controls label { font-size: 13px; color: var(--muted); }
+  select, button, input[type=number] {
+    border: 1px solid #d7dde5; background: #fff; padding: 6px 10px; border-radius: 10px; font-size: 14px;
+  }
+  button.primary { background: var(--ink); color: #fff; border-color: var(--ink); cursor: pointer; }
+  button.ghost { background: #fff; color: var(--ink); border-color: #cfd6df; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: not-allowed; }
+  .stadium { position: relative; margin-top: 12px; border-radius: 16px; overflow: hidden; }
+  canvas { display:block; width: 100%; height: 380px; background:
+      radial-gradient(120% 80% at 50% 120%, #0a7c40 0%, #0a6c38 45%, #0a5d31 100%); }
+  .overlay {
+    position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
+    pointer-events:none; font-weight:700; text-shadow: 0 2px 10px rgba(0,0,0,.25);
+  }
+  .overlay .msg {
+    background: rgba(255,255,255,.9); color: var(--ink); padding: 10px 14px; border-radius: 12px;
+    font-size: 18px; box-shadow: 0 8px 24px rgba(0,0,0,.2);
+  }
+  .hud {
+    display:grid; grid-template-columns: repeat(4, 1fr); gap:8px; margin-top: 12px;
+  }
+  .tile { background:#fff; border:1px solid #e5eaf0; border-radius:12px; padding:10px; text-align:center; }
+  .tile .k { font-size:12px; color: var(--muted); }
+  .tile .v { font-size:20px; font-weight:700; margin-top:4px; }
+  .commentary { margin-top: 10px; background:#fff; border:1px solid #e5eaf0; border-radius:12px; padding:10px; min-height:44px; font-size:14px; color:#1d2939; }
+  .help { color: #fff; opacity:.9; font-size: 13px; margin-top: 8px; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1><span class="ball"></span> Mini Cricket – Tap to Bat!</h1>
+      <div class="topbar card" style="padding:8px 10px;">
+        <div class="pill">Tap/Click or press <b>Space</b> to swing</div>
+        <div class="controls">
+          <label>Balls:
+            <input id="ballsInput" type="number" min="1" max="60" value="6" style="width:70px;">
+          </label>
+          <label>Difficulty:
+            <select id="speedSel">
+              <option value="easy">Easy</option>
+              <option value="normal" selected>Normal</option>
+              <option value="hard">Hard</option>
+            </select>
+          </label>
+          <button id="startBtn" class="primary">Start Over</button>
+          <button id="pauseBtn" class="ghost" disabled>Pause</button>
+        </div>
+      </div>
+    </header>
+
+    <div class="stadium card">
+      <canvas id="game" width="900" height="380" aria-label="Cricket field"></canvas>
+      <div class="overlay" id="overlay" aria-live="polite" style="opacity:0;">
+        <div class="msg" id="overlayMsg">Ready?</div>
+      </div>
+    </div>
+
+    <div class="hud">
+      <div class="tile"><div class="k">Score</div><div class="v" id="score">0</div></div>
+      <div class="tile"><div class="k">Wkts</div><div class="v" id="wkts">0</div></div>
+      <div class="tile"><div class="k">Balls Left</div><div class="v" id="ballsLeft">6</div></div>
+      <div class="tile"><div class="k">Best</div><div class="v" id="best">0</div></div>
+    </div>
+
+    <div class="commentary" id="commentary">Welcome! Press Start, then swing as the ball reaches the strike zone.</div>
+    <p class="help">Tip: Perfect timing (±40 ms) = <b>Six</b> 🎉; good timing = <b>Four</b>; slight miss = singles/twos; big miss = <b>Out</b>.</p>
+  </div>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const DPR = Math.max(1, Math.min(2, window.devicePixelRatio || 1));
+  // scale for crisp lines on high-DPI
+  (function scaleCanvas() {
+    const cssW = canvas.clientWidth;
+    const cssH = canvas.clientHeight;
+    canvas.width = Math.round(cssW * DPR);
+    canvas.height = Math.round(cssH * DPR);
+    ctx.scale(DPR, DPR);
+  })();
+
+  const scoreEl = document.getElementById('score');
+  const wktsEl = document.getElementById('wkts');
+  const ballsLeftEl = document.getElementById('ballsLeft');
+  const bestEl = document.getElementById('best');
+  const commentaryEl = document.getElementById('commentary');
+  const overlay = document.getElementById('overlay');
+  const overlayMsg = document.getElementById('overlayMsg');
+  const startBtn = document.getElementById('startBtn');
+  const pauseBtn = document.getElementById('pauseBtn');
+  const ballsInput = document.getElementById('ballsInput');
+  const speedSel = document.getElementById('speedSel');
+
+  const state = {
+    score: 0,
+    wkts: 0,
+    ballsLeft: 6,
+    best: Number(localStorage.getItem('miniCricketBest') || 0),
+    running: false,
+    paused: false,
+    // delivery state
+    tStart: 0,
+    tStrike: 0,
+    swung: false,
+    outcomeDone: false,
+    // geometry
+    pitch: { left: 40, right: 860, top: 70, bottom: 310 },
+    strikeX: 720, // where batter meets ball (px)
+    ball: { x: 80, y: 190, r: 8, vx: 5.2, vy: 0 },
+    bat: { x: 745, y: 190, angle: -10, swinging: false, tSwing: 0 },
+    difficulty: 'normal',
+    raf: 0
+  };
+
+  bestEl.textContent = state.best;
+
+  function setDifficulty(d) {
+    state.difficulty = d;
+  }
+
+  function resetMatch() {
+    state.score = 0;
+    state.wkts = 0;
+    state.ballsLeft = clamp(parseInt(ballsInput.value || '6', 10), 1, 60);
+    ballsLeftEl.textContent = state.ballsLeft;
+    scoreEl.textContent = state.score;
+    wktsEl.textContent = state.wkts;
+    commentary('New over! Time your swings.');
+    overlayFlash('Ready? Tap to bat!');
+    startBtn.disabled = true;
+    pauseBtn.disabled = false;
+    state.running = true;
+    state.paused = false;
+    nextBall(true);
+    loop();
+  }
+
+  function endMatch() {
+    state.running = false;
+    startBtn.disabled = false;
+    pauseBtn.disabled = true;
+    if (state.score > state.best) {
+      state.best = state.score;
+      localStorage.setItem('miniCricketBest', String(state.best));
+    }
+    bestEl.textContent = state.best;
+    overlayFlash(`Innings over! Score: ${state.score}/${state.wkts}`);
+  }
+
+  function nextBall(first=false) {
+    if (!first) {
+      if (state.ballsLeft <= 0 || state.wkts >= 10) { endMatch(); return; }
+    }
+    state.ballsLeft--;
+    ballsLeftEl.textContent = Math.max(0, state.ballsLeft);
+    // randomize line/length & speed by difficulty
+    const laneY = randBetween(150, 230); // good length corridor
+    state.ball.x = 80;
+    state.ball.y = laneY;
+    const baseV = (state.difficulty === 'easy') ? 5.2 : (state.difficulty === 'hard' ? 7.0 : 6.0);
+    state.ball.vx = baseV + Math.random()*0.9;
+    state.ball.vy = (Math.random()-0.5) * 0.8;
+
+    state.swung = false;
+    state.outcomeDone = false;
+    state.bat.angle = -10;
+    state.bat.swinging = false;
+    state.bat.y = laneY;
+
+    const dist = state.strikeX - state.ball.x;
+    const timeToStrike = dist / state.ball.vx; // frames; but we tick ~60fps -> convert using timestamp
+    state.tStart = performance.now();
+    state.tStrike = state.tStart + (timeToStrike * (1000/60));
+    overlay.style.opacity = 0;
+  }
+
+  function swing() {
+    if (!state.running || state.paused) return;
+    if (state.swung) return; // one swing per ball
+    state.swung = true;
+    state.bat.swinging = true;
+    state.bat.tSwing = performance.now();
+    // outcome is computed in update() using timing delta vs strike moment
+  }
+
+  function update() {
+    if (!state.running || state.paused) return;
+    // move ball
+    state.ball.x += state.ball.vx;
+    state.ball.y += state.ball.vy;
+    // mild gravity to keep it lively
+    state.ball.vy *= 0.995;
+
+    // resolve swing animation
+    if (state.bat.swinging) {
+      state.bat.angle += 12; // swing speed
+      if (state.bat.angle >= 50) {
+        state.bat.swinging = false;
+        setTimeout(() => { state.bat.angle = -10; }, 120);
+      }
+    }
+
+    const crossedStrike = state.ball.x >= state.strikeX;
+    const missedCompletely = crossedStrike && !state.outcomeDone && !state.swung;
+
+    if (missedCompletely) {
+      state.outcomeDone = true;
+      // dot ball if no attempt
+      commentary(pick([
+        "Let it go—dot ball.",
+        "Left alone. No run.",
+        "Good take by the keeper. Dot."
+      ]));
+      scheduleNext();
+    }
+
+    if (state.swung && !state.outcomeDone) {
+      const delta = state.bat.tSwing - state.tStrike; // ms (+ late, - early)
+      const ad = Math.abs(delta);
+      let runs = 0;
+      let out = false;
+      let msg = "";
+
+      if (ad <= 40) { runs = 6; msg = pick(["Pure timing! SIX! 💥","That’s outta here—Six!","Picked the length—Six!"]); }
+      else if (ad <= 80) { runs = 4; msg = pick(["Cracking drive for Four!","Finds the gap—Four.","Raced to the rope—Four!"]); }
+      else if (ad <= 130) { runs = 2; msg = pick(["Nicely placed—Two.","Well run—Two.","Kept it down for Two."]); }
+      else if (ad <= 180) { runs = 1; msg = pick(["Quick single!","Tucked away for One.","Sharp call—One."]); }
+      else { out = true; msg = (delta < 0)
+              ? pick(["Beaten for pace—Bowled!","Too early—off stump gone!"])
+              : pick(["Late to it—cleaned up!","Beaten all ends up—OUT!"]); }
+
+      if (out) {
+        state.wkts++;
+        wktsEl.textContent = state.wkts;
+        commentary("OUT! " + msg);
+      } else {
+        state.score += runs;
+        scoreEl.textContent = state.score;
+        // little celebratory overlay for boundaries
+        if (runs >= 4) overlayBurst(runs === 6 ? "SIX!" : "FOUR!");
+        commentary(msg);
+      }
+      state.outcomeDone = true;
+      scheduleNext();
+    }
+
+    // ball gone past keeper or boundary backstop -> reset if outcome not yet set
+    if (state.ball.x > canvas.clientWidth + 40 && !state.outcomeDone) {
+      state.outcomeDone = true;
+      commentary("Keeper collects. Dot ball.");
+      scheduleNext();
+    }
+  }
+
+  function scheduleNext() {
+    if (state.ballsLeft <= 0 || state.wkts >= 10) {
+      setTimeout(endMatch, 600);
+    } else {
+      setTimeout(nextBall, 700);
+    }
+  }
+
+  function render() {
+    const w = canvas.clientWidth, h = canvas.clientHeight;
+
+    // field
+    ctx.clearRect(0,0,w,h);
+    // boundary ellipse
+    ctx.beginPath();
+    ctx.ellipse(w/2, h/2, w*0.48, h*0.42, 0, 0, Math.PI*2);
+    ctx.fillStyle = "#0c7a3d";
+    ctx.fill();
+
+    // pitch strip
+    const P = state.pitch;
+    ctx.fillStyle = "#d9c8a9";
+    ctx.fillRect(P.left, P.top, P.right - P.left, P.bottom - P.top);
+
+    // crease
+    ctx.strokeStyle = "#ffffff";
+    ctx.lineWidth = 2;
+    const creaseX = state.strikeX - 10;
+    ctx.beginPath(); ctx.moveTo(creaseX, P.top); ctx.lineTo(creaseX, P.bottom); ctx.stroke();
+
+    // stumps (batting end)
+    drawStumps(creaseX + 6, (P.top + P.bottom)/2);
+
+    // bat
+    drawBat(state.bat.x, state.bat.y, state.bat.angle);
+
+    // ball
+    drawBall(state.ball.x, state.ball.y, state.ball.r);
+  }
+
+  function drawBall(x, y, r) {
+    ctx.beginPath();
+    ctx.arc(x, y, r, 0, Math.PI*2);
+    ctx.fillStyle = "#b00020";
+    ctx.fill();
+    // seam
+    ctx.strokeStyle = "#7b0016";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(x, y, r*0.9, -0.9, 0.9);
+    ctx.stroke();
+  }
+
+  function drawBat(x, y, angleDeg) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angleDeg * Math.PI/180);
+    // handle
+    ctx.fillStyle = "#333";
+    ctx.fillRect(-4, -40, 8, 40);
+    // blade
+    ctx.fillStyle = "#f4e1b7";
+    ctx.strokeStyle = "#bfa67a";
+    ctx.lineWidth = 2;
+    ctx.fillRect(-6, 0, 12, 56);
+    ctx.strokeRect(-6, 0, 12, 56);
+    ctx.restore();
+  }
+
+  function drawStumps(x, y) {
+    const gap = 4, height = 40, w = 3;
+    ctx.fillStyle = "#eee";
+    for (let i = -1; i <= 1; i++) {
+      ctx.fillRect(x + i*(w+gap), y - height/2, w, height);
+    }
+    // bails
+    ctx.fillRect(x - (w+gap) - 1, y - height/2 - 4, 8, 3);
+    ctx.fillRect(x + (w+gap) - 7, y - height/2 - 4, 8, 3);
+  }
+
+  function overlayFlash(text) {
+    overlayMsg.textContent = text;
+    overlay.style.transition = 'opacity .2s ease';
+    overlay.style.opacity = 1;
+    setTimeout(() => overlay.style.opacity = 0, 1100);
+  }
+
+  function overlayBurst(text) {
+    overlayMsg.textContent = text;
+    overlay.style.transition = 'opacity .12s ease';
+    overlay.style.opacity = 1;
+    setTimeout(() => overlay.style.opacity = 0, 500);
+  }
+
+  function commentary(text) { commentaryEl.textContent = text; }
+
+  function loop() {
+    if (!state.running) return;
+    if (!state.paused) {
+      update();
+      render();
+    }
+    state.raf = requestAnimationFrame(loop);
+  }
+
+  // helpers
+  function randBetween(a,b){ return a + Math.random()*(b-a); }
+  function clamp(v, lo, hi){ return Math.max(lo, Math.min(hi, v)); }
+  function pick(arr){ return arr[Math.floor(Math.random()*arr.length)]; }
+
+  // events
+  canvas.addEventListener('click', swing, {passive:true});
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space') { e.preventDefault(); swing(); }
+  });
+
+  startBtn.addEventListener('click', () => { setDifficulty(speedSel.value); resetMatch(); });
+  pauseBtn.addEventListener('click', () => {
+    if (!state.running) return;
+    state.paused = !state.paused;
+    pauseBtn.textContent = state.paused ? 'Resume' : 'Pause';
+    commentary(state.paused ? "Paused." : "Back to the middle!");
+    if (!state.paused) loop();
+  });
+  speedSel.addEventListener('change', () => { setDifficulty(speedSel.value); });
+
+  // initial render
+  render();
+})();
+</script>
+</body>
+</html>
